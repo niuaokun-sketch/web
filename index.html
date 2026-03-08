@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>从几何到重构（Cézanne Interactive）</title>
+  <style>
+    :root {
+      --ui-bg: rgba(18, 20, 26, 0.78);
+      --ui-border: rgba(255, 255, 255, 0.25);
+      --ui-text: #f4f1e8;
+      --accent: #ffbf47;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      background: #111;
+      color: var(--ui-text);
+    }
+    #app {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      display: none;
+    }
+    .stage.active { display: block; }
+
+    #reductionStage {
+      background: radial-gradient(circle at center, #32472f, #1a2518 70%);
+    }
+    #reductionCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #drawStage {
+      background: linear-gradient(180deg, #e6d8b8 0%, #d8c49a 60%, #cfb88a 100%);
+    }
+    #drawRoot {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 12px;
+      gap: 8px;
+    }
+    #drawNarrative {
+      max-width: 1000px;
+      width: 100%;
+      text-align: center;
+      color: #332512;
+      font-size: clamp(13px, 1.7vw, 18px);
+      line-height: 1.4;
+      font-weight: 500;
+      text-shadow: 0 1px 0 rgba(255,255,255,0.5);
+    }
+    #paintFrame {
+      position: relative;
+      display: inline-block;
+      transform-origin: center center;
+    }
+    #paintCanvasWrap {
+      position: relative;
+      border: 2px solid rgba(42, 29, 10, 0.4);
+      background: rgba(255,255,255,0.7);
+      box-shadow: 0 10px 28px rgba(0,0,0,0.2);
+    }
+    #outlineCanvas, #paintCanvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #outlineCanvas { z-index: 1; }
+    #paintCanvas { z-index: 2; }
+    #cursor {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      box-shadow: 0 0 0 2px rgba(0,0,0,0.4);
+      pointer-events: none;
+      z-index: 8;
+      transform: translate(-50%, -50%);
+    }
+    .toolbar {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 5;
+    }
+    #leftTools { right: calc(100% + 8px); }
+    #rightTools { left: calc(100% + 8px); }
+
+    .toolBtn {
+      min-width: 64px;
+      padding: 8px 10px;
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      background: var(--ui-bg);
+      color: var(--ui-text);
+      text-align: center;
+      user-select: none;
+      cursor: default;
+      font-size: 13px;
+      transition: transform 0.08s linear, border-color 0.08s linear, background 0.08s linear;
+    }
+    .toolBtn.active {
+      border-color: var(--accent);
+      background: rgba(255, 191, 71, 0.2);
+    }
+    .toolBtn.hover {
+      transform: scale(1.06);
+      border-color: #fff;
+      background: rgba(255,255,255,0.16);
+    }
+    .swatch {
+      width: 44px;
+      height: 30px;
+      border-radius: 8px;
+      border: 2px solid rgba(255,255,255,0.45);
+    }
+    #finishBtn {
+      margin: 10px auto 0;
+      min-width: 160px;
+      text-align: center;
+      z-index: 6;
+      font-size: 15px;
+      font-weight: 700;
+      background: rgba(33, 38, 54, 0.86);
+    }
+
+    #cubismStage {
+      background: #0e0c10;
+      background-image: url('./cezanne_base.jpg');
+      background-size: cover;
+      background-position: center;
+    }
+    #threeCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #cameraFeed {
+      position: fixed;
+      right: 8px;
+      bottom: 8px;
+      width: 170px;
+      height: 128px;
+      border-radius: 8px;
+      object-fit: cover;
+      opacity: 0.32;
+      z-index: 40;
+      border: 1px solid rgba(255,255,255,0.35);
+      transform: scaleX(-1);
+      pointer-events: none;
+    }
+    #debugPanel {
+      position: fixed;
+      left: 10px;
+      top: 10px;
+      z-index: 50;
+      white-space: pre;
+      font-size: 12px;
+      line-height: 1.35;
+      background: rgba(0,0,0,0.65);
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <section id="reductionStage" class="stage active">
+    <canvas id="reductionCanvas"></canvas>
+  </section>
+
+  <section id="drawStage" class="stage">
+    <div id="drawRoot">
+      <div id="drawNarrative">塞尚让苹果脱离写实果实，变成结构、平面与色块。请用手势轻捏在轮廓内上色：按住捏合绘制，松开即停，完成后进入“重构”。</div>
+      <div id="paintFrame">
+        <div id="paintCanvasWrap">
+          <canvas id="outlineCanvas"></canvas>
+          <canvas id="paintCanvas"></canvas>
+          <div id="cursor"></div>
+        </div>
+
+        <div class="toolbar" id="leftTools">
+          <div class="toolBtn active" data-action="tool-brush">画笔</div>
+          <div class="toolBtn" data-action="tool-eraser">橡皮</div>
+        </div>
+
+        <div class="toolbar" id="rightTools">
+          <div class="toolBtn swatch active" style="background:#b5412c" data-action="color-#b5412c"></div>
+          <div class="toolBtn swatch" style="background:#d7992b" data-action="color-#d7992b"></div>
+          <div class="toolBtn swatch" style="background:#2f6b53" data-action="color-#2f6b53"></div>
+          <div class="toolBtn active" data-action="size-8">细</div>
+          <div class="toolBtn" data-action="size-16">中</div>
+          <div class="toolBtn" data-action="size-26">粗</div>
+        </div>
+      </div>
+      <div class="toolBtn" id="finishBtn" data-action="finish">完成（F）</div>
+    </div>
+  </section>
+
+  <section id="cubismStage" class="stage">
+    <canvas id="threeCanvas"></canvas>
+  </section>
+
+  <video id="cameraFeed" autoplay playsinline muted></video>
+  <div id="debugPanel"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script type="module">
+  import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+  import { GLTFLoader } from 'https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+
+  const stageEls = {
+    reduction: document.getElementById('reductionStage'),
+    draw: document.getElementById('drawStage'),
+    cubism: document.getElementById('cubismStage'),
+  };
+
+  const reductionCanvas = document.getElementById('reductionCanvas');
+  const reductionCtx = reductionCanvas.getContext('2d');
+  const outlineCanvas = document.getElementById('outlineCanvas');
+  const outlineCtx = outlineCanvas.getContext('2d');
+  const paintCanvas = document.getElementById('paintCanvas');
+  const paintCtx = paintCanvas.getContext('2d');
+  const paintWrap = document.getElementById('paintCanvasWrap');
+  const paintFrame = document.getElementById('paintFrame');
+  const cursorEl = document.getElementById('cursor');
+  const debugPanel = document.getElementById('debugPanel');
+
+  const app = {
+    stage: 'reduction',
+    handSeenStableFrames: 0,
+    directionChanges: 0,
+    handSpeed: 0,
+    shakeEnergy: 0,
+    pinchStrength: 0,
+    handPresent: false,
+    rawHand: { x: 0.5, y: 0.5 },
+    smoothedHand: { x: 0.5, y: 0.5 },
+    prevX: null,
+    prevDirection: 0,
+    maxShakeSpeed: 0,
+    shakeTriggered: false,
+    dropTimer: 0,
+    lastPinchTriggerTime: 0,
+    isPinching: false,
+    drawing: false,
+    hoverAction: null,
+    activeTool: 'brush',
+    activeColor: '#b5412c',
+    brushSize: 8,
+    lastDrawPoint: null,
+    debugVisible: false,
+    lastTime: performance.now(),
+    threed: null,
+  };
+
+  const reductionAssets = {
+    tree: new Image(),
+    apple: new Image(),
+    loaded: 0,
+  };
+  reductionAssets.tree.src = './tree.png';
+  reductionAssets.apple.src = './apple.png';
+  reductionAssets.tree.onload = reductionAssets.apple.onload = () => reductionAssets.loaded++;
+
+  const drawAssets = {
+    outline: new Image(),
+    loaded: false,
+  };
+  drawAssets.outline.src = './apple_outline.png';
+  drawAssets.outline.onload = () => { drawAssets.loaded = true; resizePaintCanvases(); };
+
+  const apples = Array.from({ length: 5 }).map((_, i) => ({
+    id: i,
+    anchorX: [0.39, 0.46, 0.52, 0.6, 0.67][i],
+    anchorY: [0.37, 0.3, 0.41, 0.32, 0.39][i],
+    x: 0,
+    y: 0,
+    falling: false,
+    visible: true,
+    vy: 0,
+    rot: Math.random() * Math.PI,
+  }));
+
+  // 在第一幕里，我们不使用瞬时抖动判断，而是统计 x 方向反转次数：
+  // 例如左→右→左代表发生了 2 次方向反转，比单次速度更可靠。
+  const SHAKE = {
+    minDx: 0.005,
+    speedThreshold: 0.45,
+    energyThreshold: 1.5,
+    stableFramesNeeded: 14,
+  };
+
+  // 第二幕 pinch 使用滞后阈值：轻捏易触发(on)，松开需要更明显(off)，
+  // 这样按钮切换响应快、同时避免连续抖动误触。
+  const PINCH = {
+    on: 0.58,
+    off: 0.48,
+    buttonCooldownMs: 140,
+  };
+
+  function setStage(next) {
+    app.stage = next;
+    Object.entries(stageEls).forEach(([name, el]) => {
+      el.classList.toggle('active', name === next);
+    });
+  }
+
+  function resizeReductionCanvas() {
+    reductionCanvas.width = window.innerWidth;
+    reductionCanvas.height = window.innerHeight;
+  }
+
+  function updateReduction(dt) {
+    const w = reductionCanvas.width;
+    const h = reductionCanvas.height;
+    reductionCtx.clearRect(0, 0, w, h);
+
+    reductionCtx.fillStyle = 'rgba(0,0,0,0.16)';
+    reductionCtx.fillRect(0, 0, w, h);
+
+    const breathe = Math.sin(performance.now() * 0.0015) * 0.007;
+    const shakeVisual = Math.min(app.shakeEnergy * 0.003, 0.02);
+    const treeOffsetX = w * (breathe + (app.prevDirection * shakeVisual));
+
+    const treeW = w * 0.58;
+    const treeH = treeW * 0.95;
+    const treeX = (w - treeW) * 0.5 + treeOffsetX;
+    const treeY = h * 0.12;
+
+    if (reductionAssets.loaded >= 2) {
+      reductionCtx.drawImage(reductionAssets.tree, treeX, treeY, treeW, treeH);
+    } else {
+      reductionCtx.fillStyle = '#2e4a2b';
+      reductionCtx.fillRect(treeX, treeY, treeW, treeH);
+    }
+
+    apples.forEach((apple) => {
+      if (!apple.visible) return;
+      if (apple.falling) {
+        apple.vy += dt * 680;
+        apple.y += apple.vy * dt;
+        apple.rot += dt * 4;
+        if (apple.y > h - 60) {
+          apple.y = h - 60;
+          apple.falling = false;
+        }
+      } else {
+        apple.x = treeX + treeW * apple.anchorX + treeOffsetX * 0.3;
+        apple.y = treeY + treeH * apple.anchorY;
+      }
+
+      const size = Math.max(36, treeW * 0.07);
+      reductionCtx.save();
+      reductionCtx.translate(apple.x, apple.y);
+      reductionCtx.rotate(apple.rot * 0.2);
+      if (reductionAssets.loaded >= 2) {
+        reductionCtx.drawImage(reductionAssets.apple, -size / 2, -size / 2, size, size);
+      } else {
+        reductionCtx.fillStyle = '#c63f2b';
+        reductionCtx.beginPath();
+        reductionCtx.arc(0, 0, size / 2, 0, Math.PI * 2);
+        reductionCtx.fill();
+      }
+      reductionCtx.restore();
+    });
+
+    reductionCtx.fillStyle = '#f7f1d6';
+    reductionCtx.font = '600 24px sans-serif';
+    reductionCtx.textAlign = 'center';
+    reductionCtx.fillText('第一幕：从自然到几何', w / 2, 52);
+    reductionCtx.font = '500 16px sans-serif';
+    reductionCtx.fillText('先将手置于镜头前，再连续左右摆动两三次触发“掉落”', w / 2, 80);
+
+    detectShakeGesture(dt);
+
+    if (app.shakeTriggered) {
+      app.dropTimer += dt;
+      if (app.dropTimer > 1.0) transitionToDrawStage();
+    }
+  }
+
+  function detectShakeGesture(dt) {
+    if (!app.handPresent || app.shakeTriggered) return;
+
+    app.handSeenStableFrames++;
+    const x = app.smoothedHand.x;
+    if (app.prevX == null) {
+      app.prevX = x;
+      return;
+    }
+
+    const dx = x - app.prevX;
+    const speed = Math.abs(dx) / Math.max(dt, 0.0001);
+    app.handSpeed = speed;
+    app.maxShakeSpeed = Math.max(app.maxShakeSpeed, speed);
+    app.shakeEnergy = Math.max(0, app.shakeEnergy * 0.95 + speed * 0.08);
+
+    let direction = 0;
+    if (dx > SHAKE.minDx) direction = 1;
+    if (dx < -SHAKE.minDx) direction = -1;
+
+    if (direction !== 0 && app.prevDirection !== 0 && direction !== app.prevDirection) {
+      app.directionChanges += 1;
+    }
+    if (direction !== 0) app.prevDirection = direction;
+    app.prevX = x;
+
+    if (
+      app.handSeenStableFrames >= SHAKE.stableFramesNeeded &&
+      app.directionChanges >= 2 &&
+      app.maxShakeSpeed >= SHAKE.speedThreshold &&
+      app.shakeEnergy >= SHAKE.energyThreshold
+    ) {
+      dropSingleApple();
+    }
+  }
+
+  function dropSingleApple() {
+    if (app.shakeTriggered) return;
+    const candidates = apples.filter((a) => a.visible && !a.falling);
+    if (!candidates.length) return;
+    const target = candidates[Math.floor(Math.random() * candidates.length)];
+    target.falling = true;
+    target.vy = 30;
+    app.shakeTriggered = true;
+    app.dropTimer = 0;
+  }
+
+  function resizePaintCanvases() {
+    if (!drawAssets.loaded) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const narrativeH = 62;
+    const finishH = 64;
+    const margin = 26;
+    const sideTools = 164;
+    const availableW = Math.max(300, vw - sideTools - margin * 2);
+    const availableH = Math.max(220, vh - narrativeH - finishH - margin * 2);
+
+    const aspect = drawAssets.outline.width / drawAssets.outline.height;
+    let targetW = availableW;
+    let targetH = targetW / aspect;
+    if (targetH > availableH) {
+      targetH = availableH;
+      targetW = targetH * aspect;
+    }
+
+    paintWrap.style.width = `${targetW}px`;
+    paintWrap.style.height = `${targetH}px`;
+
+    outlineCanvas.width = Math.round(targetW);
+    outlineCanvas.height = Math.round(targetH);
+    paintCanvas.width = Math.round(targetW);
+    paintCanvas.height = Math.round(targetH);
+
+    outlineCtx.clearRect(0, 0, outlineCanvas.width, outlineCanvas.height);
+    outlineCtx.drawImage(drawAssets.outline, 0, 0, outlineCanvas.width, outlineCanvas.height);
+  }
+
+  function getCursorScreenPosition() {
+    return {
+      x: app.smoothedHand.x * window.innerWidth,
+      y: app.smoothedHand.y * window.innerHeight,
+    };
+  }
+
+  function getPaintLocalFromScreen(screenX, screenY) {
+    const rect = paintWrap.getBoundingClientRect();
+    return {
+      x: ((screenX - rect.left) / rect.width) * paintCanvas.width,
+      y: ((screenY - rect.top) / rect.height) * paintCanvas.height,
+      inBounds: screenX >= rect.left && screenX <= rect.right && screenY >= rect.top && screenY <= rect.bottom,
+    };
+  }
+
+  function updateDrawUIHoverAndPinch() {
+    const now = performance.now();
+    const screen = getCursorScreenPosition();
+    cursorEl.style.left = `${screen.x}px`;
+    cursorEl.style.top = `${screen.y}px`;
+
+    const pinchNow = app.pinchStrength >= PINCH.on || (app.isPinching && app.pinchStrength >= PINCH.off);
+    app.isPinching = pinchNow;
+
+    const allBtns = [...document.querySelectorAll('.toolBtn[data-action]')];
+    let hovered = null;
+    for (const btn of allBtns) {
+      const r = btn.getBoundingClientRect();
+      const isHover = screen.x >= r.left && screen.x <= r.right && screen.y >= r.top && screen.y <= r.bottom;
+      btn.classList.toggle('hover', isHover);
+      if (isHover) hovered = btn;
+    }
+    app.hoverAction = hovered?.dataset.action || null;
+
+    // 按钮命中优先于绘画：当光标在按钮上且捏合，立即触发按钮。
+    if (hovered && pinchNow && now - app.lastPinchTriggerTime > PINCH.buttonCooldownMs) {
+      app.lastPinchTriggerTime = now;
+      triggerAction(hovered.dataset.action);
+      if (app.drawing) endDrawing();
+      return;
+    }
+
+    const paintPos = getPaintLocalFromScreen(screen.x, screen.y);
+    if (!hovered && pinchNow && paintPos.inBounds) {
+      if (!app.drawing) beginDrawing(paintPos.x, paintPos.y);
+      else continueDrawing(paintPos.x, paintPos.y);
+    } else if (app.drawing) {
+      endDrawing();
+    }
+  }
+
+  function beginDrawing(x, y) {
+    app.drawing = true;
+    app.lastDrawPoint = { x, y };
+    continueDrawing(x, y);
+  }
+
+  function continueDrawing(x, y) {
+    if (!app.lastDrawPoint) {
+      app.lastDrawPoint = { x, y };
+      return;
+    }
+
+    const prev = app.lastDrawPoint;
+    const dx = x - prev.x;
+    const dy = y - prev.y;
+    const dist = Math.hypot(dx, dy);
+    const step = Math.max(2, app.brushSize * 0.45);
+    const n = Math.max(1, Math.ceil(dist / step));
+
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const px = prev.x + dx * t;
+      const py = prev.y + dy * t;
+      const angle = Math.atan2(dy || 0.001, dx || 0.001);
+      const len = app.brushSize * (1.15 + Math.random() * 0.25);
+      const thick = app.brushSize * (0.58 + Math.random() * 0.2);
+
+      paintCtx.save();
+      paintCtx.translate(px + (Math.random() - 0.5) * 1.4, py + (Math.random() - 0.5) * 1.4);
+      paintCtx.rotate(angle + (Math.random() - 0.5) * 0.35);
+      paintCtx.globalCompositeOperation = app.activeTool === 'eraser' ? 'destination-out' : 'source-over';
+      paintCtx.fillStyle = app.activeColor;
+      paintCtx.globalAlpha = app.activeTool === 'eraser' ? 0.9 : 0.78;
+      paintCtx.fillRect(-len * 0.5, -thick * 0.5, len, thick);
+      paintCtx.restore();
+    }
+
+    app.lastDrawPoint = { x, y };
+  }
+
+  function endDrawing() {
+    app.drawing = false;
+    app.lastDrawPoint = null;
+  }
+
+  function triggerAction(action) {
+    if (!action) return;
+    if (action === 'tool-brush') app.activeTool = 'brush';
+    if (action === 'tool-eraser') app.activeTool = 'eraser';
+    if (action.startsWith('color-')) app.activeColor = action.replace('color-', '');
+    if (action.startsWith('size-')) app.brushSize = Number(action.replace('size-', ''));
+    if (action === 'finish') transitionToCubismStage();
+    refreshButtonStates();
+  }
+
+  function refreshButtonStates() {
+    document.querySelectorAll('.toolBtn[data-action]').forEach((btn) => {
+      const action = btn.dataset.action;
+      let active = false;
+      if (action === 'tool-brush' && app.activeTool === 'brush') active = true;
+      if (action === 'tool-eraser' && app.activeTool === 'eraser') active = true;
+      if (action === `color-${app.activeColor}`) active = true;
+      if (action === `size-${app.brushSize}`) active = true;
+      btn.classList.toggle('active', active);
+    });
+  }
+
+  function transitionToDrawStage() {
+    if (app.stage === 'draw') return;
+    setStage('draw');
+    resizePaintCanvases();
+  }
+
+  function transitionToCubismStage() {
+    if (app.stage === 'cubism') return;
+    endDrawing();
+    setStage('cubism');
+    if (!app.threed) initThree();
+  }
+
+  function updateDebug() {
+    if (!app.debugVisible) return;
+    debugPanel.textContent = [
+      `stage: ${app.stage}`,
+      `pinchStrength: ${app.pinchStrength.toFixed(3)}`,
+      `handSeenStableFrames: ${app.handSeenStableFrames}`,
+      `directionChanges: ${app.directionChanges}`,
+      `handSpeed: ${app.handSpeed.toFixed(3)}`,
+      `shakeEnergy: ${app.shakeEnergy.toFixed(3)}`,
+    ].join('\n');
+  }
+
+  function onResults(results) {
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      const lm = results.multiHandLandmarks[0];
+      app.handPresent = true;
+      const tip = lm[8];
+      const thumb = lm[4];
+      app.rawHand.x = 1 - tip.x;
+      app.rawHand.y = tip.y;
+
+      const smooth = 0.35; // 轻量平滑：降低抖动但保持跟手。
+      app.smoothedHand.x += (app.rawHand.x - app.smoothedHand.x) * smooth;
+      app.smoothedHand.y += (app.rawHand.y - app.smoothedHand.y) * smooth;
+
+      const pinchDist = Math.hypot(tip.x - thumb.x, tip.y - thumb.y, (tip.z - thumb.z) * 0.5);
+      app.pinchStrength = Math.min(1, Math.max(0, 1 - pinchDist * 6.2));
+    } else {
+      app.handPresent = false;
+      app.handSeenStableFrames = 0;
+      app.prevX = null;
+      app.prevDirection = 0;
+      app.handSpeed = 0;
+      app.maxShakeSpeed = 0;
+      app.shakeEnergy *= 0.9;
+      app.pinchStrength *= 0.85;
+      app.isPinching = false;
+      if (app.drawing) endDrawing();
+    }
+  }
+
+  function initMediaPipe() {
+    const video = document.getElementById('cameraFeed');
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.55,
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 640,
+      height: 480,
+    });
+    camera.start();
+  }
+
+  function initThree() {
+    const canvas = document.getElementById('threeCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0.1, 3.2);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 1.1);
+    scene.add(ambient);
+    const dir = new THREE.DirectionalLight(0xfff0da, 1.3);
+    dir.position.set(2, 3, 3);
+    scene.add(dir);
+
+    const root = new THREE.Group();
+    scene.add(root);
+
+    const loader = new GLTFLoader();
+    loader.load('./apple_model.glb', (gltf) => {
+      const model = gltf.scene;
+      root.add(model);
+
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      model.position.sub(center);
+
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scale = 1.6 / maxDim;
+      model.scale.setScalar(scale);
+    });
+
+    app.threed = { renderer, scene, camera, root, lastHandX: null, userSpin: 0 };
+  }
+
+  function updateCubism(dt) {
+    if (!app.threed) return;
+    const t = app.threed;
+
+    if (app.isPinching) {
+      const hx = app.smoothedHand.x;
+      if (t.lastHandX != null) {
+        t.userSpin += (hx - t.lastHandX) * 4.8;
+      }
+      t.lastHandX = hx;
+    } else {
+      t.lastHandX = null;
+      t.userSpin *= 0.9;
+    }
+
+    t.root.rotation.y += dt * 0.35 + t.userSpin * dt;
+    t.root.rotation.x = Math.sin(performance.now() * 0.0007) * 0.12;
+    t.renderer.render(t.scene, t.camera);
+  }
+
+  function animate() {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - app.lastTime) / 1000);
+    app.lastTime = now;
+
+    if (app.stage === 'reduction') updateReduction(dt);
+    if (app.stage === 'draw') updateDrawUIHoverAndPinch();
+    if (app.stage === 'cubism') updateCubism(dt);
+
+    updateDebug();
+    requestAnimationFrame(animate);
+  }
+
+  function onResize() {
+    resizeReductionCanvas();
+    resizePaintCanvases();
+    if (app.threed) {
+      app.threed.camera.aspect = window.innerWidth / window.innerHeight;
+      app.threed.camera.updateProjectionMatrix();
+      app.threed.renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() === 'd') {
+      app.debugVisible = !app.debugVisible;
+      debugPanel.style.display = app.debugVisible ? 'block' : 'none';
+    }
+    if (e.key.toLowerCase() === 'f' && app.stage === 'draw') {
+      transitionToCubismStage();
+    }
+  });
+
+  document.getElementById('finishBtn').addEventListener('click', () => transitionToCubismStage());
+  window.addEventListener('resize', onResize);
+
+  resizeReductionCanvas();
+  refreshButtonStates();
+  initMediaPipe();
+  animate();
+</script>
+</body>
+</html>
